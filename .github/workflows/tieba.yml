@@ -70,6 +70,7 @@ jobs:
         env:
           BDUSS: ${{ secrets.BDUSS }}
           SCKEY: ${{ secrets.SCKEY }}
+          PTOKEN: ${{ secrets.PTOKEN }}   # 补全新关注的吧（可选；不填则退回老接口约200个）
         run: |
           mvn -B compile exec:java \
             -Dexec.mainClass="top.srcrs.Run" \
