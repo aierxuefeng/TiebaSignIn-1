@@ -46,6 +46,11 @@ public class Run {
      * 贴吧签到接口
      */
     String SIGN_URL = "http://c.tieba.baidu.com/c/c/forum/sign";
+    /**
+     * 网页版 mylike 页面中关注吧名的匹配规则（吧名在 title 属性里）
+     */
+    private static final java.util.regex.Pattern MYLIKE_TITLE_PATTERN =
+            java.util.regex.Pattern.compile("<a href=\"/f\\?kw=[^\"]+\" title=\"([^\"]+)\">");
 
     /**
      * 存储用户所关注的贴吧
@@ -82,6 +87,13 @@ public class Run {
             LOGGER.warn("请在Secrets中填写BDUSS");
         }
         cookie.setBDUSS(args[0]);
+        // PTOKEN 通过环境变量传入，用于补全老接口拿不到的新关注吧（可选，缺省时退回原逻辑）
+        String ptoken = System.getenv("PTOKEN");
+        if (ptoken != null && !ptoken.trim().isEmpty()) {
+            cookie.setPTOKEN(ptoken.trim());
+        } else {
+            LOGGER.warn("未配置 PTOKEN，将只用老接口获取关注列表（新关注的吧可能漏签）");
+        }
         Run run = new Run();
         run.getTbs();
         run.getFollow();
@@ -144,6 +156,77 @@ public class Run {
             }
         } catch (Exception e) {
             LOGGER.error("获取贴吧列表部分出现错误 -- " + e);
+        }
+        // 老接口最多只返回约 200 个吧，新关注的吧会被漏掉。
+        // 用网页分页接口补全，合并时去重、且不影响已判定为“已签/失效”的吧。
+        supplementFollowFromMylike();
+    }
+
+    /**
+     * 用网页版“我关注的吧”分页接口补全关注列表。
+     * 老接口 newmoindex 最多返回约 196~200 个吧，新关注的吧排在后面拿不到。
+     * 分页接口 f/like/mylike?pn=N 每页约 20 个，可拉全所有关注的吧。
+     * 只把“老接口里完全没有、且未签、未失效”的吧补进 follow，并同步增加 followNum。
+     */
+    private void supplementFollowFromMylike() {
+        Cookie cookie = Cookie.getInstance();
+        if (cookie.getPTOKEN() == null || cookie.getPTOKEN().trim().isEmpty()) {
+            return;
+        }
+        try {
+            // 老接口已见过的吧（无论已签还是待签），不再重复处理
+            Set<String> known = new HashSet<>();
+            for (String name : success) {
+                known.add(name.replace("%2B", "+"));
+            }
+            for (String name : follow) {
+                known.add(name.replace("%2B", "+"));
+            }
+            for (String name : invalid) {
+                known.add(name.replace("%2B", "+"));
+            }
+
+            int added = 0;
+            // 连续两页解析不到吧名即认为到末尾；最多翻 20 页兜底
+            int emptyPages = 0;
+            for (int pn = 1; pn <= 20; pn++) {
+                String html = Request.getMylikePage(pn);
+                if (html == null || html.isEmpty()) {
+                    break;
+                }
+                // mylike 页面结构：<a href="/f?kw=..." title="吧名">吧名</a>
+                java.util.regex.Matcher m = MYLIKE_TITLE_PATTERN.matcher(html);
+                int pageFound = 0;
+                while (m.find()) {
+                    pageFound++;
+                    String name = m.group(1).trim();
+                    if (name.isEmpty() || known.contains(name)) {
+                        continue;
+                    }
+                    known.add(name);
+                    String key = name.replace("+", "%2B");
+                    // 分页接口能返回即说明该吧存在，无需再做失效检查（也省去额外请求风控）
+                    follow.add(key);
+                    added++;
+                    LOGGER.info("补全新关注的吧: {}", name);
+                }
+                // 注意：不能用“有没有新增”判断是否到末尾——老接口已签的吧都在 known 里，
+                // 前面多页可能全是重复。只有“整页解析不到任何吧名”才是真的到末尾。
+                if (pageFound == 0) {
+                    emptyPages++;
+                    if (emptyPages >= 2) {
+                        break;
+                    }
+                } else {
+                    emptyPages = 0;
+                }
+            }
+            if (added > 0) {
+                followNum = followNum + added;
+                LOGGER.info("分页接口补全 {} 个新关注的吧，签到总数调整为 {}", added, followNum);
+            }
+        } catch (Exception e) {
+            LOGGER.warn("分页补全失败（不影响原有签到） -- {}", e);
         }
     }
 
