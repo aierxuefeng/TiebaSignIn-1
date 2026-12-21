@@ -151,5 +151,35 @@ public class Request {
             return false;
         }
     }
+
+    /**
+     * 拉取网页版“我关注的吧”分页页面，用于补全老接口拿不到的新关注吧。
+     * 该页面是 GBK 编码，且需要 BDUSS+PTOKEN 才会返回完整列表。
+     *
+     * @param pn 页码，从 1 开始
+     * @return 页面 HTML 字符串（已按 GBK 解码）；失败返回 null
+     */
+    public static String getMylikePage(int pn) {
+        String url = "https://tieba.baidu.com/f/like/mylike?pn=" + pn;
+        RequestConfig defaultConfig = RequestConfig.custom().setCookieSpec(CookieSpecs.STANDARD).build();
+        HttpClient client = HttpClients.custom().setDefaultRequestConfig(defaultConfig).build();
+        HttpGet httpGet = new HttpGet(url);
+        httpGet.addHeader("connection", "keep-alive");
+        httpGet.addHeader("Accept-Language", "zh-CN,zh;q=0.9");
+        httpGet.addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+        httpGet.addHeader("Cookie", cookie.getWebCookie());
+        try {
+            HttpResponse resp = client.execute(httpGet);
+            HttpEntity entity = resp.getEntity();
+            if (entity == null) {
+                return null;
+            }
+            // mylike 页面为 GBK 编码
+            return EntityUtils.toString(entity, "GBK");
+        } catch (Exception e) {
+            LOGGER.info("获取 mylike 第 {} 页失败 -- {}", pn, e);
+            return null;
+        }
+    }
 }
 
